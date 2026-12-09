@@ -1,10 +1,15 @@
 """Wardrobe substitution from damage and Gower ranking to stage custody."""
-from fastapi import APIRouter,Depends
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from core.access import allow
 from core.db import transaction
-from domain import candidate_rack,incident_book,stage_handoff,wardrobe_register as reg
+from domain import candidate_rack, incident_book, stage_handoff, wardrobe_register as reg
 
-router=APIRouter(tags=["Stage costume substitutions"])
+router = APIRouter(tags=["Stage costume substitutions"])
+
+
+class RankBatchInput(BaseModel):
+    codes: list[reg.Code]
 
 
 @router.post("/outfits",status_code=201)
@@ -52,10 +57,19 @@ def custody(code:reg.Code,data:incident_book.CustodyInput,user=Depends(allow("op
         return incident_book.custody(conn,incident_book.find(conn,code,lock=True),data,user["username"])
 
 
-@router.post("/damage/{code}/rank",status_code=202)
-def rank(code:reg.Code,_user=Depends(allow("operator","admin"))):
+@router.post("/damage/{code}/rank", status_code=202)
+def rank(code: reg.Code, _user=Depends(allow("operator", "admin"))):
     with transaction() as conn:
-        return candidate_rack.queue(conn,incident_book.find(conn,code,lock=True,state="review"))
+        return candidate_rack.queue(conn, incident_book.find(conn, code, lock=True, state="review"))
+
+
+@router.post("/rank-batch", status_code=202)
+def rank_batch(data: RankBatchInput, _user=Depends(allow("operator", "admin"))):
+    """Queue many damage reports at once so the whole batch is ranked together."""
+    with transaction() as conn:
+        for code in data.codes:
+            incident_book.find(conn, code, state="review")
+        return candidate_rack.queue_batch(conn, list(data.codes))
 
 
 @router.post("/damage/{code}/fitting",status_code=201)

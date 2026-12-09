@@ -20,7 +20,34 @@ curl http://127.0.0.1:18660/health
 
 对胸围差、身高差、弹性按历史跨度缩放；阵营色、造型及快换用类别差，算 Gower 距离再找五个有结果的历史试穿。硬条件始终核对同色、轮廓、对象和物品独占。所有示例均为原创演出业务数据。
 
+## 合格结论与留待试穿
+
+备服不再只靠衣架尺码和一个表决分判定。每条候选都对照**本团自己的**历史试穿给出三态结论（`backup_ranks.decision`）：
+
+- `eligible` 合格：同阵营色、同轮廓、满足快换且胸围差 ≤ 10cm、身高差 ≤ 12cm，并且在 Gower 证据半径内存在**相近的合格穿成记录**、加权表决足够强。可直接上场。
+- `edge` 留待试穿：硬条件都满足，但历史上没有足够相近的合格穿成记录（例如胸围差 8cm、身高差 12cm 却无相近穿成）。纸面不判合格，须由该演员当场活动试穿通过后，在**同一条候选**上转为合格，不新增第二份候选。
+- `ineligible` 不合格：阵营色、轮廓、快换等硬条件不符，或超出尺码允许范围；表决分再高也不通过。
+
+每条结论同时回读依据：最近邻距离 `gower_distance`、最近合格穿成编号 `nearest_accepted_ref`、证据半径内的合格近邻数 `accepted_neighbors` 以及历史快照哈希 `reference_hash`。
+
+### 中断恢复、重试与已签上场单
+
+- 排队与排序幂等：同一单中断后重试，按同一份历史快照对 `backup_ranks` 做 upsert，不会产生第二条同物候选；已排序的单重试时直接回读原结论与依据。
+- 已见证/已签上场单引用的候选行在重排时保持原结论，不会被覆盖。
+- 批量：`POST /rank-batch` 传 `{"codes":[...]}` 一次入队一个批处理任务，worker 用同一份学习模型快照排完所有在队单（三百条历史、四十件备服、两百张报损单在预算内出齐）。
+
 五服务为 Python 3.11/FastAPI、PostgreSQL、Redis、worker、Nginx。代码在 `backend/domain`、业务约束在 `backend/migrations`、种子在 `backend/scripts/seed_demo.py`。权限与状态见 `001_core.sql`、`020_damage_and_rank.sql`、`incident_book.py`。本地安装 `backend/requirements.txt`，配置数据库、Redis、JWT 后在 `backend` 运行 `uvicorn main:app` 及 `python -m core.queue_worker`。许可证见 [LICENSE](LICENSE)。
+
+## 本地测试
+
+无需 Docker 或外部数据库即可跑领域逻辑测试：测试用内置的内存连接执行 `backend/migrations` 下的真实建表语句和业务 SQL（仅为离线测试替身，生产仍用 PostgreSQL）。
+
+```sh
+cd backend
+python -I -m pytest -q
+```
+
+覆盖：边缘尺码留待试穿、有把握备服合格、错阵营色硬否决、超尺码否决、排序幂等不产生重复候选、中断重试回读原结论、试穿在同一候选上转合格、已签上场单重排保持原样，以及批量排服与 20 秒预算。
 
 ## 目录结构
 
